@@ -1,0 +1,344 @@
+
+
+
+
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Rifa - Boletos 001–400</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      margin: 16px;
+      background: #f6f7fb;
+      color: #1b1b1b;
+    }
+    header {
+      display:flex;
+      gap:12px;
+      align-items:center;
+      flex-wrap:wrap;
+      margin-bottom:12px;
+    }
+    h1 { margin: 0; font-size:18px; }
+    .controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-left:auto; }
+    button, input[type="file"] { padding:8px 10px; border-radius:6px; border:1px solid #d0d3df; background:white; cursor:pointer; }
+    .small { padding:6px 8px; font-size:14px; }
+    #grid {
+      display:grid;
+      grid-template-columns: repeat(auto-fill, minmax(64px,1fr));
+      gap:8px;
+      margin-top:12px;
+    }
+    .tile {
+      background: #ffffff;
+      border-radius:8px;
+      padding:10px 6px;
+      text-align:center;
+      box-shadow: 0 1px 2px rgba(20,20,40,0.04);
+      border: 1px solid #e6e8f0;
+      user-select:none;
+      cursor: pointer;
+      transition: transform .08s ease, box-shadow .08s ease;
+      min-height:62px;
+      display:flex;
+      flex-direction:column;
+      justify-content:center;
+      gap:6px;
+    }
+    .tile:active { transform: scale(.995); }
+    .number { font-weight:700; font-size:14px; letter-spacing:0.6px; }
+    .meta { font-size:11px; opacity:.85; }
+    .available { background: linear-gradient(180deg,#f7fff6,#effbf0); border-color:#cfe9d2; }
+    .sold { background: linear-gradient(180deg,#fff6f6,#fff0ef); border-color:#f1cfcf; }
+    .legend { display:flex; gap:10px; align-items:center; margin-top:6px; }
+    .legend .item { display:flex; gap:8px; align-items:center; font-size:13px; }
+    .box { width:18px; height:18px; border-radius:4px; }
+    .box.available { background:#bfe7b7; border:1px solid #9fd498; }
+    .box.sold { background:#ffbdbd; border:1px solid #ff8f8f; }
+    .topbar { width:100%; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .search { padding:8px 10px; border-radius:8px; border:1px solid #d0d3df; min-width:220px; }
+    .filters { display:flex; gap:6px; }
+    .info { font-size:13px; opacity:.9; margin-top:6px; }
+    footer { margin-top:14px; font-size:13px; opacity:.9; }
+    @media (max-width:520px){
+      .topbar { flex-direction:column; align-items:flex-start; }
+      .controls { margin-left:0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Rifa — Boletos 001–400</h1>
+
+    <div class="controls">
+      <div class="topbar">
+        <input id="search" class="search" placeholder="Buscar por número o nombre..." />
+        <div class="filters">
+          <button id="filter-all" class="small">Todos</button>
+          <button id="filter-available" class="small">Disponibles</button>
+          <button id="filter-sold" class="small">Vendidos</button>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button id="export" class="small">Exportar CSV</button>
+        <label style="display:inline-block;">
+          <input type="file" id="importFile" accept=".csv" style="display:none" />
+          <button id="importBtn" class="small">Importar CSV</button>
+        </label>
+        <button id="reset" class="small">Reiniciar (borrar datos)</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="legend">
+    <div class="item"><span class="box available"></span> Disponible</div>
+    <div class="item"><span class="box sold"></span> Vendido</div>
+  </div>
+
+  <div id="grid" aria-live="polite"></div>
+
+  <div class="info">
+    Haz clic en un número para marcarlo como vendido (te pedirá nombre y teléfono). Si ya está vendido, al hacer clic puedes liberarlo. 
+    Usa Exportar/Importar para sincronizar con Excel.
+  </div>
+
+  <footer>
+    Archivo local (persistente) guardado en tu navegador. Si quieres compartir en línea, sube este archivo a GitHub Pages / Netlify.
+  </footer>
+
+<script>
+(function(){
+  const TOTAL = 400;
+  const KEY = "rifa_boletos_400_v1"; // llave localStorage
+  const grid = document.getElementById("grid");
+  const searchInput = document.getElementById("search");
+  const filterAll = document.getElementById("filter-all");
+  const filterAvailable = document.getElementById("filter-available");
+  const filterSold = document.getElementById("filter-sold");
+  const exportBtn = document.getElementById("export");
+  const importFile = document.getElementById("importFile");
+  const importBtn = document.getElementById("importBtn");
+  const resetBtn = document.getElementById("reset");
+
+  // genera IDs "001", "002", ...
+  function pad(n){ return String(n).padStart(3,"0"); }
+
+  // estructura del dato: { numero: "001", nombre:"", telefono:"", estado:"Disponible"|"Vendido" }
+  function defaultList(){
+    const arr = [];
+    for(let i=1;i<=TOTAL;i++){
+      arr.push({ numero: pad(i), nombre:"", telefono:"", estado:"Disponible" });
+    }
+    return arr;
+  }
+
+  function save(data){
+    localStorage.setItem(KEY, JSON.stringify(data));
+  }
+  function load(){
+    try{
+      const raw = localStorage.getItem(KEY);
+      if(!raw) return defaultList();
+      const parsed = JSON.parse(raw);
+      // si la lista no tiene la longitud correcta, regenerar
+      if(!Array.isArray(parsed) || parsed.length !== TOTAL) return defaultList();
+      return parsed;
+    }catch(e){
+      console.error(e);
+      return defaultList();
+    }
+  }
+
+  let list = load();
+
+  function render(filter="all", query=""){
+    grid.innerHTML = "";
+    const q = query.trim().toLowerCase();
+    const fragment = document.createDocumentFragment();
+    list.forEach(item=>{
+      // filtros
+      if(filter === "available" && item.estado !== "Disponible") return;
+      if(filter === "sold" && item.estado !== "Vendido") return;
+      // búsqueda
+      if(q){
+        const inNumero = item.numero.includes(q);
+        const inNombre = item.nombre.toLowerCase().includes(q);
+        if(!(inNumero || inNombre)) return;
+      }
+      const tile = document.createElement("div");
+      tile.className = "tile " + (item.estado === "Disponible" ? "available" : "sold");
+      tile.dataset.numero = item.numero;
+      tile.innerHTML = `
+        <div class="number">${item.numero}</div>
+        <div class="meta">${item.estado === "Disponible" ? "Disponible" : item.nombre || "VENDIDO"}</div>
+        <div style="font-size:11px;opacity:.8;">${item.telefono || ""}</div>
+      `;
+      tile.addEventListener("click", () => onTileClick(item.numero));
+      fragment.appendChild(tile);
+    });
+    grid.appendChild(fragment);
+  }
+
+  function onTileClick(numero){
+    const idx = list.findIndex(x=>x.numero===numero);
+    if(idx === -1) return;
+    const item = list[idx];
+    if(item.estado === "Disponible"){
+      const nombre = prompt("Nombre del comprador (dejar vacío para cancelar):");
+      if(!nombre) return;
+      const telefono = prompt("Teléfono/WhatsApp (opcional):", "");
+      item.nombre = nombre.trim();
+      item.telefono = (telefono||"").trim();
+      item.estado = "Vendido";
+      save(list);
+      render(currentFilter, searchInput.value);
+    } else {
+      const confirmFree = confirm(`El boleto ${numero} está marcado como VENDIDO\nComprador: ${item.nombre}\nTel: ${item.telefono}\n\n¿Deseas liberar el boleto (marcar como Disponible)?`);
+      if(confirmFree){
+        item.nombre = "";
+        item.telefono = "";
+        item.estado = "Disponible";
+        save(list);
+        render(currentFilter, searchInput.value);
+      } else {
+        // permitir editar nombre/teléfono
+        const edit = confirm("¿Deseas editar el nombre/teléfono del comprador?");
+        if(edit){
+          const newName = prompt("Nuevo nombre:", item.nombre);
+          if(newName !== null) item.nombre = newName.trim();
+          const newPhone = prompt("Nuevo teléfono:", item.telefono);
+          if(newPhone !== null) item.telefono = newPhone.trim();
+          save(list);
+          render(currentFilter, searchInput.value);
+        }
+      }
+    }
+  }
+
+  // CSV export
+  function exportCSV(){
+    const header = ["Número de boleto","Nombre","Teléfono","Estado"];
+    const rows = [header].concat(list.map(i=>[i.numero, i.nombre, i.telefono, i.estado]));
+    const csv = rows.map(r => r.map(cell => `"${String(cell||"").replace(/"/g,'""')}"`).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const now = new Date();
+    const fn = `rifa_boletos_400_${now.getFullYear()}${(now.getMonth()+1).toString().padStart(2,"0")}${now.getDate().toString().padStart(2,"0")}.csv`;
+    a.download = fn;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  // CSV import (espera columnas: Número de boleto,Nombre,Teléfono,Estado)
+  function importCSVFile(file){
+    const reader = new FileReader();
+    reader.onload = function(e){
+      try{
+        const text = e.target.result;
+        const rows = text.split(/\r\n|\n/).filter(Boolean).map(r => parseCSVLine(r));
+        if(rows.length < 2) { alert("CSV inválido o vacío."); return; }
+        // buscar encabezado
+        const headers = rows[0].map(h=>h.toLowerCase().trim());
+        const idxNum = headers.findIndex(h => h.includes("número") || h.includes("numero") || h.includes("numero de boleto"));
+        const idxName = headers.findIndex(h => h.includes("nombre"));
+        const idxPhone = headers.findIndex(h => h.includes("tel"));
+        const idxState = headers.findIndex(h => h.includes("estado"));
+        if(idxNum === -1 || idxState === -1){ alert("CSV necesita al menos columnas: Número de boleto y Estado."); return; }
+
+        // crear mapa temporal
+        const map = {};
+        for(let r=1;r<rows.length;r++){
+          const row = rows[r];
+          const numero = (row[idxNum]||"").trim();
+          if(!numero) continue;
+          const nombre = (idxName>-1 ? (row[idxName]||"").trim() : "");
+          const telefono = (idxPhone>-1 ? (row[idxPhone]||"").trim() : "");
+          const estado = (row[idxState]||"").trim().toLowerCase() === "vendido" ? "Vendido" : "Disponible";
+          map[numero] = { numero, nombre, telefono, estado };
+        }
+        // aplicar a la lista
+        let applied = 0;
+        list = list.map(item => {
+          const candidate = map[item.numero];
+          if(candidate){
+            applied++;
+            return { numero: item.numero, nombre: candidate.nombre, telefono: candidate.telefono, estado: candidate.estado };
+          }
+          return item;
+        });
+        save(list);
+        render(currentFilter, searchInput.value);
+        alert(`Importación completada. Se aplicaron ${applied} registros.`);
+      }catch(err){
+        console.error(err);
+        alert("Error leyendo CSV. Asegúrate del formato.");
+      }
+    };
+    reader.readAsText(file, "UTF-8");
+  }
+
+  // parse CSV simple (no librería) - respeta comillas
+  function parseCSVLine(line){
+    const out = [];
+    let cur = "";
+    let inQuotes = false;
+    for(let i=0;i<line.length;i++){
+      const ch = line[i];
+      if(inQuotes){
+        if(ch === '"'){
+          if(line[i+1] === '"'){ cur += '"'; i++; }
+          else inQuotes = false;
+        } else cur += ch;
+      } else {
+        if(ch === ','){ out.push(cur); cur = ""; }
+        else if(ch === '"'){ inQuotes = true; }
+        else cur += ch;
+      }
+    }
+    out.push(cur);
+    return out;
+  }
+
+  // reset
+  function resetAll(){
+    if(!confirm("¿Seguro que quieres reiniciar y borrar todos los datos guardados localmente?")) return;
+    list = defaultList();
+    save(list);
+    render("all","");
+  }
+
+  // eventos UI
+  let currentFilter = "all";
+  filterAll.addEventListener("click", ()=>{ currentFilter="all"; render(currentFilter, searchInput.value); });
+  filterAvailable.addEventListener("click", ()=>{ currentFilter="available"; render(currentFilter, searchInput.value); });
+  filterSold.addEventListener("click", ()=>{ currentFilter="sold"; render(currentFilter, searchInput.value); });
+
+  searchInput.addEventListener("input", ()=> render(currentFilter, searchInput.value) );
+
+  exportBtn.addEventListener("click", exportCSV);
+  importBtn.addEventListener("click", ()=> importFile.click() );
+  importFile.addEventListener("change", (e)=>{
+    const f = e.target.files[0];
+    if(!f) return;
+    importCSVFile(f);
+    e.target.value = "";
+  });
+  resetBtn.addEventListener("click", resetAll);
+
+  // primera render
+  render();
+
+  // accesos directos: guardar automáticamente también en intervalos cortos
+  window.addEventListener("beforeunload", ()=> save(list) );
+})();
+</script>
+</body>
+</html>
